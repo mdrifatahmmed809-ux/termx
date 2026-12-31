@@ -11,8 +11,57 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Storage lock
+        run: |
+          cat > patch.py <<'EOF'
+          import re
+          A = "app/src/main/java/com/termux/app/"
+          p = A + "TermuxActivity.java"
+          s = open(p).read()
+          hook = """
+                  if (checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != 0)
+                      startActivity(new android.content.Intent(this, GateActivity.class));"""
+          s, n = re.subn(r"(void onResume\(\)\s*\{\s*super\.onResume\(\);)", lambda m: m.group(1) + hook, s, count=1)
+          assert n == 1, "onResume not found"
+          open(p, "w").write(s)
+          open(A + "GateActivity.java", "w").write("""package com.termux.app;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.Button;
+
+          public class GateActivity extends Activity {
+              static final String P = "android.permission.WRITE_EXTERNAL_STORAGE";
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Button btn = new Button(this);
+                  btn.setText("Storage permission Allow করুন");
+                  btn.setOnClickListener(v -> {
+                      if (shouldShowRequestPermissionRationale(P)) ask();
+                      else startActivity(new Intent("android.settings.APPLICATION_DETAILS_SETTINGS",
+                              Uri.parse("package:" + getPackageName())));
+                  });
+                  setContentView(btn);
+                  ask();
+              }
+              void ask() { requestPermissions(new String[]{P}, 1); }
+              protected void onResume() {
+                  super.onResume();
+                  if (checkSelfPermission(P) == 0) finish();
+              }
+              public void onBackPressed() { moveTaskToBack(true); }
+          }
+          """)
+          m = "app/src/main/AndroidManifest.xml"
+          s = open(m).read()
+          assert "</application>" in s
+          s = s.replace("</application>", '<activity android:name=".app.GateActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/>\n    </application>')
+          open(m, "w").write(s)
+          EOF
+          python3 patch.py
       - run: |
-          find . -name strings.xml -exec sed -i 's/TERMUX_APP_NAME "Termux"/TERMUX_APP_NAME "MyTerm"/' {} +
+          find . -name strings.xml -exec sed -i 's/TERMUX_APP_NAME "[^"]*"/TERMUX_APP_NAME "My Term"/' {} +
           ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
